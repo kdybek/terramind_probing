@@ -222,5 +222,9 @@ data/metadata*
 data/TerraMesh/*
 data/latents.zarr/*
 data/croma_*
+# Generated outputs (collate_res.py, collect_errors.py, probe.py, compute_stats.py)
+data/*.csv
+data/results/
+data/s2l2a_stats.json
 
 plots/*

@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import functools
 import braceexpand
@@ -30,13 +31,13 @@ S2L2A_STATS_PATH = os.path.join(DATA_DIR, "s2l2a_stats.json")  # written by comp
 # CHELSA v2.1 bioclimatic variables (1981-2010) sampled at each tile center as probing targets.
 # Value = raw * scale + offset (from the GeoTIFF metadata) * extra factor.
 CHELSA_PATH_TEMPLATE = os.path.join(DATA_DIR, "CHELSA_{var}_1981-2010_V.2.1.tif")
-# Official CHELSA V2.1 bucket (https://chelsa-climate.org), file names use unpadded numbers (bio1, not bio01).
-# Same grid and values as the re-tagged copies previously used here, except bio12 is stored x10 with
-# scale 0.1 (finer precision); scale/offset are read from each file, so units match.
+# CHELSA V2.1 on the current CHELSA host (re-tagged files that declare no-data = 65535).
+# Not the older bucket os.zhdk.cloud.switch.ch/chelsav2/.../CHELSA_bio12_...: its bio12 is stored x10 as uint16
+# (scale 0.1), so everything above 6553.5 mm/yr is capped at 65535 (110 TerraMesh val centers, true values up to
+# 12,574 mm), and its files declare no no-data value. add_chelsa_targets() rejects such files.
 CHELSA_URL_TEMPLATE = (
-    "https://os.zhdk.cloud.switch.ch/chelsav2/GLOBAL/climatologies/1981-2010/bio/CHELSA_bio{num}_1981-2010_V.2.1.tif"
+    "https://os.unil.cloud.switch.ch/chelsa02/chelsa/global/bioclim/{var}/1981-2010/CHELSA_{var}_1981-2010_V.2.1.tif"
 )
-CHELSA_NODATA = 65535  # uint16 no-data value; the official files don't declare it in their metadata
 CHELSA_VARS = {
     "bio01": 1.0,   # annual mean temperature [°C]
     "bio04": 0.01,  # temperature seasonality, stored as °C/100 -> std of monthly means [°C]
@@ -410,13 +411,13 @@ def get_dataloader():
 
 
 def ensure_chelsa_files():
-    """Download any missing CHELSA rasters from the official bucket."""
+    """Download any missing CHELSA rasters."""
     for var in CHELSA_VARS:
         path = CHELSA_PATH_TEMPLATE.format(var=var)
         if os.path.exists(path):
             continue
 
-        url = CHELSA_URL_TEMPLATE.format(num=int(var.removeprefix("bio")))
+        url = CHELSA_URL_TEMPLATE.format(var=var)
         print(f"Downloading CHELSA {var} from {url}...")
         tmp_path = path + ".part"  # only renamed once complete, so an interrupted download is retried
         try:
@@ -456,15 +457,20 @@ def add_chelsa_targets(metadatas):
     lons, lats = np.array(coords).T
 
     for var, factor in CHELSA_VARS.items():
-        with rasterio.open(CHELSA_PATH_TEMPLATE.format(var=var)) as src:
+        path = CHELSA_PATH_TEMPLATE.format(var=var)
+        with rasterio.open(path) as src:
             assert src.crs.to_epsg() == 4326, f"Expected CHELSA {var} in EPSG:4326, got {src.crs}"
+            if src.nodata is None:
+                raise ValueError(
+                    f"{path} declares no no-data value, so it is likely from the older CHELSA bucket "
+                    f"(whose bio12 caps values at 6553.5 mm/yr). Delete it to re-download from {CHELSA_URL_TEMPLATE}."
+                )
             raw = np.array([value[0] for value in src.sample(coords)], dtype=np.float64)
             values = (raw * src.scales[0] + src.offsets[0]) * factor
 
             # No-data pixels and points outside the raster (CHELSA ends at 84°N; rasterio returns 0 there)
-            nodata_value = src.nodata if src.nodata is not None else CHELSA_NODATA
             bounds = src.bounds
-            invalid = (raw == nodata_value) | ~(
+            invalid = (raw == src.nodata) | ~(
                 (lons >= bounds.left) & (lons < bounds.right) & (lats > bounds.bottom) & (lats <= bounds.top)
             )
             if invalid.any():
@@ -475,7 +481,22 @@ def add_chelsa_targets(metadatas):
             meta[var] = float(value)
 
 
+def update_chelsa_targets():
+    """Recompute the CHELSA targets in an existing metadata.pkl, without re-extracting latents."""
+    ensure_chelsa_files()
+    with open(META_PATH, "rb") as f:
+        metadatas = pickle.load(f)
+    add_chelsa_targets(metadatas)
+    with open(META_PATH, "wb") as f:
+        pickle.dump(metadatas, f)
+    print(f"Updated CHELSA targets for {len(metadatas)} samples in {META_PATH}")
+
+
 def main():
+    if "--chelsa-only" in sys.argv[1:]:
+        update_chelsa_targets()
+        return
+
     os.makedirs(DATA_DIR, exist_ok=True)
 
     # Fail before overwriting existing latents
