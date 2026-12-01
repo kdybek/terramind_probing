@@ -34,7 +34,7 @@ def main():
     frames = []
     for target in TARGETS:
         y = load_target(metadata, target)  # bio12 is sqrt-transformed, as in probe.py
-        for fold, _, val_idx, _, y_pred_val in spatial_cv_predictions(latents, y, groups, REGRESSOR):
+        for fold, _, val_idx, _, y_pred_val, regressor in spatial_cv_predictions(latents, y, groups, REGRESSOR):
             frames.append(pd.DataFrame({
                 "sample_idx": val_idx,
                 "key": [metadata[i]["__key__"] for i in val_idx],
@@ -45,6 +45,7 @@ def main():
                 "target": target,
                 "y_true": y[val_idx, 0],
                 "y_pred": y_pred_val[:, 0],
+                "alpha": regressor.best_params_["alpha"],  # ridge penalty chosen for this fold
             }))
 
     df = pd.concat(frames, ignore_index=True)

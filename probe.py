@@ -4,7 +4,7 @@ from sklearn.compose import TransformedTargetRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import GroupKFold
+from sklearn.model_selection import GridSearchCV, GroupKFold
 from sklearn.neighbors import BallTree
 import zarr
 import pickle
@@ -22,6 +22,9 @@ RESULTS_DIR = os.path.join(DATA_DIR, "results")
 SEED = 0
 EARTH_RADIUS_KM = 6371.0088  # mean Earth radius
 TARGETS = ["bio01", "bio04", "bio12", "bio15"]
+# Ridge penalties searched per outer fold (features and target are standardized; ~57k training samples)
+RIDGE_ALPHAS = np.logspace(-1, 6, 8)
+INNER_CV_SPLITS = 5
 # Applied to the raw CHELSA values before probing; metrics are computed on the transformed scale.
 # bio12 (annual precipitation) is heavily right-skewed (skew 2.27, top 10% of samples = 65% of variance);
 # sqrt brings it in line with the other targets (skew 0.74), while log1p overcorrects deserts (skew -1.01).
@@ -71,7 +74,7 @@ def assign_h3_blocks(lat, lon, resolution):
 
 
 def spatial_cv_predictions(latents, y, groups, regressor_type):
-    """Run the spatial CV and yield, per fold, (fold, train_idx, val_idx, y_pred_train, y_pred_val).
+    """Run the spatial CV and yield, per fold, (fold, train_idx, val_idx, y_pred_train, y_pred_val, regressor).
 
     Predictions are in target units. Shared by probe.py (metrics) and collect_errors.py (per-sample errors).
     """
@@ -86,7 +89,14 @@ def spatial_cv_predictions(latents, y, groups, regressor_type):
 
     for i, (train_idx, val_idx) in enumerate(cv.split(latents, y, groups=groups)):
         if regressor_type == "linear":
-            regressor = Ridge(alpha=1.0, random_state=SEED+i)
+            # Tune the ridge penalty on splits of the training data grouped by the same H3 cells as the outer
+            # split, so alpha is chosen for transfer to unseen blocks rather than to neighbouring tiles.
+            regressor = GridSearchCV(
+                Ridge(random_state=SEED+i),
+                param_grid={"alpha": RIDGE_ALPHAS},
+                cv=GroupKFold(n_splits=INNER_CV_SPLITS, shuffle=True, random_state=SEED+i),
+                scoring="neg_mean_squared_error",
+            )
         elif regressor_type == "mlp":
             regressor = TorchMLPRegressor(random_state=SEED+i)
         else:
@@ -97,15 +107,18 @@ def spatial_cv_predictions(latents, y, groups, regressor_type):
 
         y_train_scaled = y_scaler.fit_transform(y[train_idx])
 
-        if regressor_type == "mlp":
-            regressor.fit(X_train, y_train_scaled, groups=groups[train_idx])
-        else:
-            regressor.fit(X_train, y_train_scaled)
+        # Both use the training groups: the MLP for early stopping, the ridge grid search for its inner splits
+        regressor.fit(X_train, y_train_scaled, groups=groups[train_idx])
+
+        if regressor_type == "linear":
+            alpha = regressor.best_params_["alpha"]
+            if alpha in (RIDGE_ALPHAS[0], RIDGE_ALPHAS[-1]):
+                print(f"Warning: fold {i} selected alpha={alpha:g} at the edge of RIDGE_ALPHAS; consider widening it.")
 
         y_pred_train = y_scaler.inverse_transform(regressor.predict(X_train).reshape(-1, 1))
         y_pred_val = y_scaler.inverse_transform(regressor.predict(X_val).reshape(-1, 1))
 
-        yield i, train_idx, val_idx, y_pred_train, y_pred_val
+        yield i, train_idx, val_idx, y_pred_train, y_pred_val, regressor
 
 
 def run_probe(
@@ -127,7 +140,9 @@ def run_probe(
 
     y = load_target(metadata, target)
 
-    for i, train_idx, val_idx, y_pred_train, y_pred_val in spatial_cv_predictions(latents, y, groups, regressor_type):
+    for i, train_idx, val_idx, y_pred_train, y_pred_val, regressor in spatial_cv_predictions(
+        latents, y, groups, regressor_type
+    ):
         y_train, y_val = y[train_idx], y[val_idx]
 
         # Spatial separation of the split: how far each val point is from the nearest train point
@@ -159,6 +174,7 @@ def run_probe(
             "train_r2": train_r2,
             "val_r2": val_r2,
             "val_train_mean_min_dist_km": val_train_mean_min_dist_km,
+            "alpha": regressor.best_params_["alpha"] if regressor_type == "linear" else np.nan,
         })
 
     return results
