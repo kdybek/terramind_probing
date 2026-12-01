@@ -21,6 +21,17 @@ METADATA_PATH = os.path.join(DATA_DIR, "metadata.pkl")  # written by collect_lat
 RESULTS_DIR = os.path.join(DATA_DIR, "results")
 SEED = 0
 EARTH_RADIUS_KM = 6371.0088  # mean Earth radius
+TARGETS = ["bio01", "bio04", "bio12", "bio15"]
+# Applied to the raw CHELSA values before probing; metrics are computed on the transformed scale.
+# bio12 (annual precipitation) is heavily right-skewed (skew 2.27, top 10% of samples = 65% of variance);
+# sqrt brings it in line with the other targets (skew 0.74), while log1p overcorrects deserts (skew -1.01).
+TARGET_TRANSFORMS = {"bio12": np.sqrt}
+
+
+def load_target(metadata, target):
+    """Probing target as a (n, 1) array, with TARGET_TRANSFORMS applied."""
+    y = np.array([r[target] for r in metadata], dtype=np.float64)
+    return TARGET_TRANSFORMS.get(target, lambda v: v)(y).reshape(-1, 1)
 
 
 def mean_min_distance_km(lats_from, lons_from, lats_to, lons_to):
@@ -59,6 +70,44 @@ def assign_h3_blocks(lat, lon, resolution):
     ]
 
 
+def spatial_cv_predictions(latents, y, groups, regressor_type):
+    """Run the spatial CV and yield, per fold, (fold, train_idx, val_idx, y_pred_train, y_pred_val).
+
+    Predictions are in target units. Shared by probe.py (metrics) and collect_errors.py (per-sample errors).
+    """
+    cv = GroupKFold(
+        n_splits=5,
+        shuffle=True,
+        random_state=SEED
+    )
+
+    x_scaler = StandardScaler()
+    y_scaler = StandardScaler()
+
+    for i, (train_idx, val_idx) in enumerate(cv.split(latents, y, groups=groups)):
+        if regressor_type == "linear":
+            regressor = Ridge(alpha=1.0, random_state=SEED+i)
+        elif regressor_type == "mlp":
+            regressor = TorchMLPRegressor(random_state=SEED+i)
+        else:
+            raise ValueError(f"Unknown regressor type: {regressor_type}")
+
+        X_train = x_scaler.fit_transform(latents[train_idx])
+        X_val = x_scaler.transform(latents[val_idx])
+
+        y_train_scaled = y_scaler.fit_transform(y[train_idx])
+
+        if regressor_type == "mlp":
+            regressor.fit(X_train, y_train_scaled, groups=groups[train_idx])
+        else:
+            regressor.fit(X_train, y_train_scaled)
+
+        y_pred_train = y_scaler.inverse_transform(regressor.predict(X_train).reshape(-1, 1))
+        y_pred_val = y_scaler.inverse_transform(regressor.predict(X_val).reshape(-1, 1))
+
+        yield i, train_idx, val_idx, y_pred_train, y_pred_val
+
+
 def run_probe(
         latents_root,
         metadata,
@@ -69,12 +118,6 @@ def run_probe(
     ):
     latents = np.asarray(latents_root[:])
 
-    cv = GroupKFold(
-        n_splits=5,
-        shuffle=True,
-        random_state=SEED
-    )
-
     results = []
 
     lats = np.array([r["center_lat"] for r in metadata])
@@ -82,41 +125,15 @@ def run_probe(
 
     groups = np.array(assign_h3_blocks(lats, lons, resolution))
 
-    y = np.array([r[target] for r in metadata]).reshape(-1, 1)
+    y = load_target(metadata, target)
 
-    x_scaler = StandardScaler()
-    y_scaler = StandardScaler()
-
-    for i, (train_idx, val_idx) in enumerate(cv.split(latents, y, groups=groups)):
-        if regressor_type == "linear":
-            regressor = Ridge(alpha=1.0, random_state=SEED+i)
-        elif regressor_type == "mlp":
-            regressor = TorchMLPRegressor(random_state=SEED+i)
-
-        X_train, X_val = latents[train_idx], latents[val_idx]
+    for i, train_idx, val_idx, y_pred_train, y_pred_val in spatial_cv_predictions(latents, y, groups, regressor_type):
         y_train, y_val = y[train_idx], y[val_idx]
-        groups_train = groups[train_idx]
 
         # Spatial separation of the split: how far each val point is from the nearest train point
         val_train_mean_min_dist_km = mean_min_distance_km(
             lats[val_idx], lons[val_idx], lats[train_idx], lons[train_idx]
         )
-
-        X_train = x_scaler.fit_transform(X_train)
-        X_val = x_scaler.transform(X_val)
-
-        y_train_scaled = y_scaler.fit_transform(y_train)
-
-        if regressor_type == "mlp":
-            regressor.fit(X_train, y_train_scaled, groups=groups_train)
-        else:
-            regressor.fit(X_train, y_train_scaled)
-
-        y_pred_train = regressor.predict(X_train).reshape(-1, 1)
-        y_pred_val = regressor.predict(X_val).reshape(-1, 1)
-
-        y_pred_train = y_scaler.inverse_transform(y_pred_train)
-        y_pred_val = y_scaler.inverse_transform(y_pred_val)
 
         train_rmse = root_mean_squared_error(
             y_train,
@@ -181,14 +198,13 @@ def main():
         "pixel_stats",
         "loc_baseline"
     ]
-    targets = ["bio01", "bio04", "bio12", "bio15"]
     resolutions = [0, 3, 6]
 
     run_probe_args = []
     for model_name in model_names:
         latents_root = root[model_name]
 
-        for target in targets:
+        for target in TARGETS:
             for regressor_type in ["linear", "mlp"]:
                 for resolution in resolutions:
                     run_probe_args.append((
