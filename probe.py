@@ -5,6 +5,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
+from sklearn.neighbors import BallTree
 import zarr
 import pickle
 import os
@@ -19,6 +20,14 @@ LATENTS_PATH = os.path.join(DATA_DIR, "latents.zarr")
 METADATA_PATH = os.path.join(DATA_DIR, "metadata.pkl")  # written by collect_latents.py, includes CHELSA targets
 RESULTS_DIR = os.path.join(DATA_DIR, "results")
 SEED = 0
+EARTH_RADIUS_KM = 6371.0088  # mean Earth radius
+
+
+def mean_min_distance_km(lats_from, lons_from, lats_to, lons_to):
+    """Mean over the `from` points of the great-circle distance [km] to the nearest `to` point."""
+    tree = BallTree(np.radians(np.column_stack([lats_to, lons_to])), metric="haversine")
+    distances, _ = tree.query(np.radians(np.column_stack([lats_from, lons_from])), k=1)
+    return float(distances.mean() * EARTH_RADIUS_KM)
 
 
 def assign_h3_blocks(lat, lon, resolution):
@@ -88,6 +97,11 @@ def run_probe(
         y_train, y_val = y[train_idx], y[val_idx]
         groups_train = groups[train_idx]
 
+        # Spatial separation of the split: how far each val point is from the nearest train point
+        val_train_mean_min_dist_km = mean_min_distance_km(
+            lats[val_idx], lons[val_idx], lats[train_idx], lons[train_idx]
+        )
+
         X_train = x_scaler.fit_transform(X_train)
         X_val = x_scaler.transform(X_val)
 
@@ -126,7 +140,8 @@ def run_probe(
             "train_rmse": train_rmse,
             "val_rmse": val_rmse,
             "train_r2": train_r2,
-            "val_r2": val_r2
+            "val_r2": val_r2,
+            "val_train_mean_min_dist_km": val_train_mean_min_dist_km,
         })
 
     return results
@@ -167,7 +182,7 @@ def main():
         "loc_baseline"
     ]
     targets = ["bio01", "bio04", "bio12", "bio15"]
-    resolutions = [0, 7]
+    resolutions = [0, 3, 6]
 
     run_probe_args = []
     for model_name in model_names:
