@@ -16,7 +16,7 @@ from utils.torch_mlp import TorchMLPRegressor
 
 DATA_DIR = "data"
 LATENTS_PATH = os.path.join(DATA_DIR, "latents.zarr")
-METADATA_PATH = os.path.join(DATA_DIR, "metadata_3.pkl")
+METADATA_PATH = os.path.join(DATA_DIR, "metadata.pkl")  # written by collect_latents.py, includes CHELSA targets
 RESULTS_DIR = os.path.join(DATA_DIR, "results")
 SEED = 0
 
@@ -155,9 +155,13 @@ def main():
         "terramind_v1_small", 
         "terramind_v1_base", 
         "terramind_v1_large", 
-        "thor_v1_large", 
-        "prithvi_eo_v2_600",
+        "thor_v1_tiny",
+        "thor_v1_large",
+        "prithvi_eo_v2_tiny_tl",
+        "prithvi_eo_v2_600_tl",
+        "dofa_base_patch16_224",
         "dofa_large_patch16_224",
+        "croma_base",
         "croma_large",
         "pixel_stats",
         "loc_baseline"

@@ -13,7 +13,7 @@
 ml Python/3.11.5
 
 export XDG_CACHE_HOME=$SCRATCH/.cache
-export HF_TOKEN=(cat ~/.hf_token)
+export HF_TOKEN=$(cat ~/.hf_token)
 
 mkdir -p $SCRATCH/terramind_probing
 cd $SCRATCH/terramind_probing
@@ -25,4 +25,8 @@ source .venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements.txt
 
-hf download ibm-esa-geospatial/TerraMesh --repo-type dataset --include "val/*" --local-dir data/TerraMesh
+# Pinned to the revision after the 2026-10 Sentinel-2 offset fix; keep in sync with TERRAMESH_REVISION in
+# collect_latents.py. Re-running this updates an older local copy in place (changed shards are re-downloaded).
+TERRAMESH_REVISION=ada84038b9d383d44e62fd2ee71a7535e112489e
+hf download ibm-esa-geospatial/TerraMesh --repo-type dataset --revision $TERRAMESH_REVISION \
+    --include "val/S2L2A/*" --include "val/DEM/*" --include "val_metadata.parquet" --local-dir data/TerraMesh

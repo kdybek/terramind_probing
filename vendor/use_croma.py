@@ -4,7 +4,7 @@ import math
 import itertools
 import torch
 from collections import OrderedDict
-import warnings
+import os
 
 
 class PretrainedCROMA(nn.Module):
@@ -25,11 +25,14 @@ class PretrainedCROMA(nn.Module):
         assert image_resolution % 8 == 0, f'image_resolution must be a multiple of 8, not {image_resolution}'
         assert modality in ['both', 'SAR', 'optical'], f'modality must be either both, SAR, or optical, not {modality}'
 
-        # warn the user if the path contains a different size than the size parameter
-        if size == 'base' and 'large' in pretrained_path:
-            warnings.warn("The size is set to base, but the word large appears in the pretrained path!")
-        elif size == 'large' and 'base' in pretrained_path:
-            warnings.warn("The size is set to large, but the word base appears in the pretrained path!")
+        # Fail if the weights file name names a different size than the size parameter.
+        # Local change: the original only warns and checks the whole path (any directory containing
+        # "base"/"large" would match); we check the file name only.
+        weights_name = os.path.basename(pretrained_path).lower()
+        if size == 'base' and 'large' in weights_name:
+            raise ValueError(f"The size is set to base, but the weights file name says large: {pretrained_path}")
+        elif size == 'large' and 'base' in weights_name:
+            raise ValueError(f"The size is set to large, but the weights file name says base: {pretrained_path}")
 
         if size == 'base':
             self.encoder_dim = 768

@@ -13,7 +13,7 @@
 ml Python/3.11.5
 
 export XDG_CACHE_HOME=$SCRATCH/.cache
-export HF_TOKEN=(cat ~/.hf_token)
+export HF_TOKEN=$(cat ~/.hf_token)
 
 mkdir -p $SCRATCH/terramind_probing
 cd $SCRATCH/terramind_probing

@@ -15,6 +15,12 @@
 # This file includes code adapted from the original work by EPFL and Apple Inc.,
 # licensed under the Apache License, Version 2.0.
 # Source: https://github.com/apple/ml-4m/
+#
+# Vendored from https://huggingface.co/datasets/ibm-esa-geospatial/TerraMesh (terramesh.py at revision
+# ada84038, 2026-11-16) with local changes: drop_time_dim() converts 0-d metadata arrays to Python scalars, and
+# build_terramesh_dataset() raises instead of warning when keyword arguments would be ignored.
+# Note: `statistics` below matches the published terramesh_statistics.yaml, which predates the 2026-10
+# Sentinel-2 offset fix; collect_latents.py uses recomputed statistics (compute_stats.py) instead.
 
 import os
 import io
@@ -142,7 +148,8 @@ def build_terramesh_dataset(
 
     else:
         if len(kwargs):
-            warnings.warn(f"keyword arguments ({kwargs}) are ignored for multiple modalities.")
+            # Local change: upstream only warns, which lets a passed setting silently have no effect
+            raise TypeError(f"keyword arguments ({kwargs}) are not supported for multiple modalities.")
 
         # Build custom multi-modal dataset
         dataset = build_multimodal_dataset(
@@ -238,12 +245,10 @@ def build_wds_dataset(
         # Select split files
         if modality == "S1GRD":
             files = split_files["ssl4eos12"][split]
-        elif modality == "S1RTC":
-            files = split_files["majortom"][split]
         else:
             files = split_files["combined"][split]
 
-        # Joins majortom and ssl4eos12 shard files with "::" (except for S-1 modalities)
+        # Joins majortom and ssl4eos12 shard files with "::" (except for S1GRD which is only in ssl4eos12)
         urls = "::".join(
             [os.path.join(path, split, modality, f) for f in files]
         )
@@ -324,7 +329,7 @@ def build_multimodal_dataset(
     if modalities is None:
         modalities = ["S2L2A", "S2L1C", "S2RGB", "S1GRD", "S1RTC", "DEM", "NDVI", "LULC"]  # Default
     if urls is None:
-        # Filter modalities based availability (S1GRD and S1RTC not present in all subsets)
+        # Filter modalities based availability (S1GRD not present in majortom)
         def filter_list(lst, value):
             lst = lst.copy()
             # helper function to filter modalities
@@ -334,7 +339,7 @@ def build_multimodal_dataset(
 
         urls_majortom = os.path.join(path, split, f"[{','.join(filter_list(modalities, 'S1GRD'))}]",
                                      split_files["majortom"][split][0])
-        urls_ssl4eos12 = os.path.join(path, split, f"[{','.join(filter_list(modalities, 'S1RTC'))}]",
+        urls_ssl4eos12 = os.path.join(path, split, f"[{','.join(modalities)}]",
                                       split_files["ssl4eos12"][split][0])
     else:
         if "::" in urls:

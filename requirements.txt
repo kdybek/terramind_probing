@@ -13,5 +13,6 @@ huggingface_hub
 matplotlib
 tueplots
 h3
+rasterio
 einops
 git+https://github.com/FM4CS/thor_terratorch_ext.git
