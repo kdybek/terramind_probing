@@ -73,15 +73,16 @@ def assign_h3_blocks(lat, lon, resolution):
     ]
 
 
-def spatial_cv_predictions(latents, y, groups, regressor_type):
+def spatial_cv_predictions(latents, y, groups, regressor_type, split_seed=SEED):
     """Run the spatial CV and yield, per fold, (fold, train_idx, val_idx, y_pred_train, y_pred_val, regressor).
 
     Predictions are in target units. Shared by probe.py (metrics) and collect_errors.py (per-sample errors).
+    `split_seed` sets how the spatial blocks are assigned to folds (the blocks themselves stay the same).
     """
     cv = GroupKFold(
         n_splits=5,
         shuffle=True,
-        random_state=SEED
+        random_state=split_seed
     )
 
     x_scaler = StandardScaler()
