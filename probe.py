@@ -23,7 +23,7 @@ SEED = 0
 EARTH_RADIUS_KM = 6371.0088  # mean Earth radius
 TARGETS = ["bio01", "bio04", "bio12", "bio15"]
 # Ridge penalties searched per outer fold (features and target are standardized; ~57k training samples)
-RIDGE_ALPHAS = np.logspace(-1, 6, 8)
+RIDGE_ALPHAS = np.logspace(-3, 6, 10)  # 1e-3 .. 1e6; pixel_stats (24 features) chose the old lower edge 0.1
 INNER_CV_SPLITS = 5
 # Applied to the raw CHELSA values before probing; metrics are computed on the transformed scale.
 # bio12 (annual precipitation) is heavily right-skewed (skew 2.27, top 10% of samples = 65% of variance);
